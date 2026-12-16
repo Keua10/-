@@ -39,7 +39,7 @@ function edit(f,strict=true){
  let seq=room.seq,k=code
  return change('rooms/'+k,r=>{
   if(!r||!r.people[user.id]||k!==code||(strict&&seq!==r.seq))return
-  f(r,r.people[user.id]);return r
+  if(f(r,r.people[user.id])===false)return;return r
  })
 }
 function publish(r){
@@ -52,7 +52,7 @@ function publish(r){
 }
 function receive(r){
  if(!r?.people?.[user.id])return home()
- room=r;publish(r);render()
+ room=r;syncEmotes(r);publish(r);render();cool()
 }
 function watch(k){
  code=k;sessionStorage.nmRoom=k;key=listing='';lastPing=now()
@@ -63,6 +63,7 @@ function watch(k){
 }
 window.onstorage=e=>{if(demo&&code&&e.key==='nm:rooms/'+code)receive(local('rooms/'+code))}
 function home(){
+ known=null;queue=[];document.querySelectorAll('.floating').forEach(el=>el.remove())
  off?.();off=null;code=key='';room=null;delete sessionStorage.nmRoom;box.close()
  $('account').innerHTML=user?esc(user.name)+' '+mini('내 계정','profile'):mini('로그인','login')
  app.innerHTML=`<div class="home">${[[3,4,-23],[81,8,18],[6,75,23],[80,75,-13]].map(([x,y,a],i)=>`<div class="float" style="--x:${x}%;--y:${y}%;--r:${a}deg">${pet(i)}</div>`).join('')}
@@ -135,6 +136,64 @@ function card(x,reveal=false){
  let p=room.people[x]
  return `<div class="card">${room.state==='wait'?'':`<div class="word">${x===user.id&&!reveal&&!p.win?'???':esc(p.word)}</div>`}${pet(p.color)}${p.win?'🏅':room.host===x?'👑':''}${esc(p.name)}${x===user.id?' (나)':''}</div>`
 }
+const emotes='😍 🥰 ❤️ 💋 😡 😭 ☠️ 👍 👎 🖕 🙏 🤌 👀 💩'.split(' ')
+let sending=false, known=null, queue=[], flushing=false
+function sticker(n){
+ return Number.isInteger(n)&&n>=0&&n<10? `<img src="reaction-${n}.webp" width="108" height="108" alt="스티커 ${n+1}">`:''
+}
+function social(){
+ return `<div class="reactions">${emotes.map((s,i)=>btn(s,'react-'+i)).join('')}</div>
+ <div hidden id="pack">${Array.from({length:10},(_,i)=>btn(sticker(i),'pic-'+i)).join('')}</div>`
+}
+function cool(){
+ if(!room||!$('chat'))return
+ let secs=Math.ceil(((room.people[user.id].lastChat||0)+5000-now())/1000)
+ let send=$('send')
+ send.disabled=sending||secs>0
+ send.textContent=secs>0?secs+'초':sending?'…':'전송'
+ for(let b of $('pack').children)b.disabled=send.disabled
+}
+async function say(payload){
+ if(sending||now()-(room.people[user.id].lastChat||0)<5000)return false
+ sending=true;cool()
+ try{
+ let ok=await edit((r,p)=>{
+ let t=now()
+ if(t-(p.lastChat||0)<5000)return false
+ p.lastChat=t
+ r.chat=[...(r.chat||[]).slice(-49),{n:p.name,...payload}]
+ },false)
+ if(ok&&$('pack'))$('pack').hidden=true
+ return ok
+ }finally{sending=false;cool()}
+}
+function floatEmoji(name,i){
+ if(!emotes[i]||!room)return
+ const el=document.createElement('div')
+ el.className='floating';el.style.left=(15+Math.random()*70)+'%'
+ el.style.bottom=(10+Math.random()*17)+'%'
+ el.textContent=emotes[i]
+ let tag=document.createElement('span');tag.textContent=name;el.append(tag)
+ document.body.append(el);setTimeout(()=>el.remove(),1900)
+}
+function syncEmotes(r){
+ let batches=Array.isArray(r.reactions)?r.reactions:[]
+ for(let b of batches){
+ if(!known||known.has(b.id)||b.uid===user.id||!r.people[b.uid]||now()-b.at>4000||!Array.isArray(b.items))continue
+ b.items.slice(0,32).forEach(i=>floatEmoji(r.people[b.uid].name,i))
+ }
+ known=new Set(batches.map(b=>b.id))
+}
+async function flushEmotes(){
+ if(flushing||!room||!queue.length)return
+ flushing=true
+ let batch={uid:user.id,at:now(),id:crypto.randomUUID(),items:queue.splice(0,32)}
+ try{await edit(r=>{r.reactions=[...(r.reactions||[]).filter(b=>batch.at-b.at<4000).slice(-31),batch]},false)}
+ catch(e){fail(e)}finally{flushing=false}
+}
+setInterval(flushEmotes,160)
+setInterval(cool,150)
+
 function render(){
  let r=room,u=user.id,p=r.people[u],host=r.host===u,a=ids(r),s=r.state
  let sig=[r.seq,a.join(),host,r.people[p.target]?.word,r.name,r.time,r.limit,r.open].join('/')
@@ -155,10 +214,10 @@ function render(){
  if(s!=='guess')effect(hit)
  }
  if(s==='done')content='<h2>🏆 최종 순위</h2>'+a.sort((x,y)=>(r.people[x].win||99)-(r.people[y].win||99)).map(x=>{let q=r.people[x];return `<div class="rank row"><span>${q.win?q.win+'위':r.loser?'꼴찌':'공동 '+(r.wins+1)+'위'}　${esc(q.name)}</span><span>${esc(q.word)}</span></div>`}).join('')+(host?btn('다시 플레이','again'):'방장이 다시 플레이하면 대기실로 이동해요.')
- app.innerHTML=`<div class="panel row"><strong>${r.open?'🌐':'🔒'} ${esc(r.name)}</strong>${mini(code+' ⧉','copy')}${host&&s==='wait'?mini('⚙ 설정','settings'):''}${mini('나가기','leave')}</div><div class="layout"><section class="panel">${s==='wait'?'':`<div class="row"><span>ROUND ${r.round}${r.limit?'/'+r.limit:''}</span><strong>${esc(r.topic)}</strong><time id="clock"></time></div>`}${content}</section><section class="panel chat"><h3>💬 수다방</h3><div class="log" id="log"></div><form id="chat"><input name="msg" required maxlength="140" placeholder="한마디 해 봐!" autocomplete="off"><button>전송</button></form></section></div>`
+ app.innerHTML=`<div class="panel row"><strong>${r.open?'🌐':'🔒'} ${esc(r.name)}</strong>${mini(code+' ⧉','copy')}${host&&s==='wait'?mini('⚙ 설정','settings'):''}${mini('나가기','leave')}</div><div class="layout"><section class="panel">${s==='wait'?'':`<div class="row"><span>ROUND ${r.round}${r.limit?'/'+r.limit:''}</span><strong>${esc(r.topic)}</strong><time id="clock"></time></div>`}${content}</section><section class="panel chat"><div class="row"><h3>💬 수다방</h3><small>채팅 · 스티커 5초</small></div><div class="log" id="log"></div>${social()}<form id="chat">${mini("스티커","pack")}<input name="msg" required maxlength="140" placeholder="한마디 해 봐!" autocomplete="off"><button id="send">전송</button></form></section></div>`
  }
  if($('count'))$('count').textContent='제시어 완료 '+a.filter(x=>r.people[x].word).length+'/'+a.length
- let log=$('log'),html=(r.chat||[]).map(c=>`<div><b>${esc(c.n)}</b>　${esc(c.m)}</div>`).join('')
+ let log=$('log'),html=(r.chat||[]).map(c=>`<div><b>${esc(c.n)}</b>　${sticker(c.pic)||esc(c.m)}</div>`).join('')
  if(log.dataset.prev!==html){log.innerHTML=html;log.dataset.prev=html;log.scrollTop=log.scrollHeight}
  clock()
 }
@@ -186,6 +245,9 @@ document.onclick=async e=>{
  audio?.resume()
  let a=e.target.closest('button')?.dataset.act
  if(!a)return
+ if(room&&a==='pack'){ $('pack').hidden=!$('pack').hidden;return }
+ if(room&&a.startsWith('react-')){let i=+a.slice(6);floatEmoji(user.name,i);queue.push(i);return}
+ if(room&&a.startsWith('pic-'))return await say({pic:+a.slice(4)})
  if(['create','browse'].includes(a)&&!user)return login()
  if(a.startsWith('join-'))return await enter(a.slice(5))
  switch(a){
@@ -255,7 +317,7 @@ document.onsubmit=async e=>{
  else if(d.word.trim())q.word=d.word.trim()
  });break
  case 'guess':if(d.answer.trim())await edit(r=>{if(r.turn===user.id&&r.state==='guess'&&now()<r.end)guess(r,now(),d.answer.trim())});break
- case 'chat':if(d.msg.trim()){await edit((r,p)=>{r.chat=[...(r.chat||[]).slice(-49),{n:p.name,m:d.msg.trim()}]},false);f.reset();f.elements.msg.focus()}break
+ case 'chat':if(d.msg.trim()&&await say({m:d.msg.trim()})){if(f.elements.msg.value===d.msg)f.reset();f.elements.msg.focus()}break
  }
  }catch(err){fail(err)}finally{b.disabled=false}
 }
@@ -274,3 +336,4 @@ async function init(){
  let k=sessionStorage.nmRoom;home();if(k&&user)watch(k)
 }
 init().catch(fail)
+
