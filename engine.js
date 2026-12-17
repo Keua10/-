@@ -11,7 +11,7 @@ function phase(r,state,t,seconds=0){
 }
 function reset(r,t){
  for(let p of Object.values(r.people)){delete p.win;delete p.word;delete p.target}
- r.round=1;r.wins=0;r.chat=[];delete r.loser;delete r.order;delete r.topic;delete r.turn
+ delete r.writeUntil;delete r.answer;r.round=1;r.wins=0;r.chat=[];delete r.loser;delete r.order;delete r.topic;delete r.turn
  phase(r,'wait',t)
 }
 function start(r,t){
@@ -20,7 +20,7 @@ function start(r,t){
  r.order=mix(ids(r))
  let a=mix(ids(r))
  a.forEach((x,i)=>r.people[x].target=a[(i+1)%a.length])
- phase(r,'write',t,30)
+ phase(r,'write',t,30);r.writeUntil=r.end
 }
 function talk(r,t){
  if(ids(r).some(x=>!r.people[x].word)){
@@ -62,3 +62,4 @@ function removePlayer(r,x,t){
  }
  return r
 }
+

@@ -66,7 +66,7 @@ function watch(k){
 }
 window.onstorage=e=>{if(demo&&code&&e.key==='nm:rooms/'+code)receive(local('rooms/'+code))}
 function home(){
- known=null;queue=[];document.querySelectorAll('.floating').forEach(el=>el.remove())
+ draft='';known=null;queue=[];document.querySelectorAll('.floating').forEach(el=>el.remove())
  off?.();off=null;code=key='';room=null;delete sessionStorage.nmRoom;box.close()
  $('account').innerHTML=user?esc(user.name)+' '+mini('내 계정','profile'):mini('로그인','login')
  app.innerHTML=`<div class="home">${[[3,4,-23],[81,8,18],[6,75,23],[80,75,-13]].map(([x,y,a],i)=>`<div class="float" style="--x:${x}%;--y:${y}%;--r:${a}deg">${pet(i)}</div>`).join('')}
@@ -199,13 +199,15 @@ setInterval(cool,150)
 
 function render(){
  let r=room,u=user.id,p=r.people[u],host=r.host===u,a=ids(r),s=r.state
- let sig=[r.seq,a.join(),host,r.people[p.target]?.word,r.name,r.time,r.limit,r.open].join('/')
+ let sig=JSON.stringify([r.seq,a,host,p.target,r.people[p.target]?.word,r.name,r.time,r.limit,r.open])
  if(sig!==key){
+ const chatDraft=$('chat')?.elements.msg.value||''
+ const customDraft=$('start')?{manual:$('start').elements.manual.checked,text:$('custom').value}:null
  key=sig
  let content='',grid='<div class="grid">'+a.map(x=>card(x)).join('')+'</div>'
  if(s==='wait')content=`<p>${r.time?r.time+'초':'무제한'} · ${r.limit?r.limit+'라운드':'끝장전'} · ${a.length}/12명</p>${grid}${host?`<form id="start"><label>랜덤 주제<input type="checkbox" data-toggle="custom" name="manual" ${r.custom?'checked':''}>직접 정하기</label><input id="custom" name="custom" maxlength="32" placeholder="예) 전 세계 음식" value="${esc(r.custom)}" ${r.custom?'':'hidden'}><button>게임 시작!</button></form>`:'👑 방장이 시작 버튼을 노려보는 중…'}`
  if(s==='write'){
- let target=a.find(x=>r.people[x].target===u)
+ let target=p.target
  content=`<h2>${esc(r.people[target].name)}의 제시어를 정해 줘!</h2>${pet(r.people[target].color)}<p id="count"></p><form id="write"><input name="word" required maxlength="30" placeholder="친구가 맞힐 단어" value="${esc(r.people[target].word||draft)}" ${r.people[target].word?'readonly':''}><button>${r.people[target].word?'취소':'확인'}</button></form>`
  }
  if(s!=='write')draft='';if(s==='talk')content='<h3>나는 사람인가요? 먹을 수 있나요?</h3><small>채팅으로 질문해 봐. 정답은 네 차례에만!</small>'+grid+(host?btn('정답 턴 시작','next'):r.time?'':'방장이 정답 턴을 시작할 수 있어요.')
@@ -218,8 +220,17 @@ function render(){
  }
  if(s==='done')content='<h2>🏆 최종 순위</h2>'+a.sort((x,y)=>(r.people[x].win||99)-(r.people[y].win||99)).map(x=>{let q=r.people[x];return `<div class="rank row"><span>${q.win?q.win+'위':r.loser?'꼴찌':'공동 '+(r.wins+1)+'위'}　${esc(q.name)}</span><span>${esc(q.word)}</span></div>`}).join('')+(host?btn('다시 플레이','again'):'방장이 다시 플레이하면 대기실로 이동해요.')
  app.innerHTML=`<div class="panel row"><strong>${r.open?'🌐':'🔒'} ${esc(r.name)}</strong>${mini(code+' ⧉','copy')}${host&&s==='wait'?mini('⚙ 설정','settings'):''}${mini('나가기','leave')}</div><div class="layout"><section class="panel">${s==='wait'?'':`<div class="row"><span>ROUND ${r.round}${r.limit?'/'+r.limit:''}</span><strong>${esc(r.topic)}</strong><time id="clock"></time></div>`}${content}</section><section class="panel chat"><div class="row"><h3>💬 수다방</h3><small>채팅 · 스티커 5초</small></div><div class="log" id="log"></div>${social()}<form id="chat">${mini("스티커","pack")}<input name="msg" required maxlength="140" placeholder="한마디 해 봐!" autocomplete="off"><button id="send">전송</button></form></section></div>`
+ $('chat').elements.msg.value=chatDraft
+ if(customDraft&&$('start')){
+ $('start').elements.manual.checked=customDraft.manual
+ $('custom').hidden=!customDraft.manual
+ $('custom').value=customDraft.text
  }
- if($('count'))$('count').textContent='제시어 완료 '+a.filter(x=>r.people[x].word).length+'/'+a.length
+ }
+ if($('count')){
+ const n=a.filter(x=>r.people[x].word).length
+ $('count').textContent='제시어 완료 '+n+'/'+a.length+(n===a.length?' · 곧 질문 시작!':r.people[p.target].word?' · 다른 친구를 기다리는 중':'')
+ }
  let log=$('log'),html=(r.chat||[]).map(c=>`<div><b>${esc(c.n)}</b>　${sticker(c.pic)||esc(c.m)}</div>`).join('')
  if(log.dataset.prev!==html){log.innerHTML=html;log.dataset.prev=html;log.scrollTop=log.scrollHeight}
  clock()
@@ -312,13 +323,22 @@ document.onsubmit=async e=>{
  if(ids(room).length<2)return notice('혼자서는 너무 쉽잖아!')
  if(d.manual&&!d.custom.trim())return notice('대주제를 적어 줘.')
  await edit(r=>{if(r.host===user.id&&r.state==='wait'&&ids(r).length>=2){r.custom=d.manual?d.custom.trim():'';start(r,now())}});break
- case 'write':
- await edit((r,p)=>{
- if(r.state!=='write'||now()>=r.end)return
- let q=r.people[p.target]
- if(q.word){draft=q.word;delete q.word}
- else if(d.word.trim())q.word=d.word.trim()
- });break
+ case 'write':{
+ const cancel=f.elements.word.readOnly,word=d.word.trim(),target=room.people[user.id].target
+ if(!cancel&&!word)return notice('공백 말고 단어를 적어 줘!')
+ draft=word
+ const saved=await edit((r,p)=>{
+ const t=now()
+ if(r.state!=='write'||t>=r.end||target!==p.target||target===user.id)return false
+ const q=r.people[target]
+ if(!q||!!q.word!==cancel)return false
+ if(cancel)delete q.word
+ else q.word=word
+ r.writeUntil=r.writeUntil||r.end
+ r.end=ids(r).every(x=>r.people[x].word)?Math.min(r.writeUntil,t+5000):r.writeUntil
+ })
+ if(!saved&&room?.state==='write')notice('제시어 상태가 바뀌었어. 남은 시간을 확인해 줘.')
+ break}
  case 'guess':if(d.answer.trim())await edit(r=>{if(r.turn===user.id&&r.state==='guess'&&now()<r.end)guess(r,now(),d.answer.trim())});break
  case 'chat':if(d.msg.trim()&&await say({m:d.msg.trim()})){if(f.elements.msg.value===d.msg)f.reset();f.elements.msg.focus()}break
  }
@@ -339,5 +359,6 @@ async function init(){
  let k=sessionStorage.nmRoom;home();if(k&&user)watch(k)
 }
 init().catch(fail)
+
 
 
