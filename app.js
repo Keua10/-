@@ -58,7 +58,10 @@ function watch(k){
  code=k;sessionStorage.nmRoom=k;key=listing='';lastPing=now()
  if(demo)receive(local('rooms/'+k))
  else{
-  let ref=db.ref('rooms/'+k);ref.on('value',receive,fail);off=()=>ref.off('value',receive)
+  const ref=db.ref('rooms/'+k)
+  const onRoom=snapshot=>{if(code===k)receive(snapshot.val())}
+  off=()=>ref.off('value',onRoom)
+  ref.on('value',onRoom,fail)
  }
 }
 window.onstorage=e=>{if(demo&&code&&e.key==='nm:rooms/'+code)receive(local('rooms/'+code))}
@@ -336,4 +339,5 @@ async function init(){
  let k=sessionStorage.nmRoom;home();if(k&&user)watch(k)
 }
 init().catch(fail)
+
 
