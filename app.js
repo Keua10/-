@@ -145,24 +145,46 @@ function sticker(n){
  return Number.isInteger(n)&&n>=0&&n<10? `<img src="reaction-${n}.webp" width="108" height="108" alt="스티커 ${n+1}">`:''
 }
 function social(){
- return `<div class="reactions">${emotes.map((s,i)=>btn(s,'react-'+i)).join('')}</div>
+ return `<small hidden id="emojiWait" role="status"></small><div class="reactions">${emotes.map((s,i)=>btn(s,'react-'+i)).join('')}</div>
  <div hidden id="pack">${Array.from({length:10},(_,i)=>btn(sticker(i),'pic-'+i)).join('')}</div>`
+}
+function admitEmoji(state,t){
+ if(t<(state.lock||0))return false
+ state.taps=(state.taps||[]).filter(at=>t-at<=5000)
+ state.taps.push(t)
+ if(state.taps.length>=6){state.lock=t+5000;state.taps=[]}
+ return true
+}
+function emojiKey(){return 'nm:emotes:'+user.id}
+function react(i){
+ const t=now(),state=JSON.parse(localStorage.getItem(emojiKey())||'{}')
+ if(t<(room.people[user.id].rate?.lock||0)||!admitEmoji(state,t))return
+ localStorage.setItem(emojiKey(),JSON.stringify(state))
+ floatEmoji(user.name,i);queue.push({i,t});cool()
 }
 function cool(){
  if(!room||!$('chat'))return
- let secs=Math.ceil(((room.people[user.id].lastChat||0)+5000-now())/1000)
+ const lock=Math.max(room.people[user.id].rate?.lock||0,JSON.parse(localStorage.getItem(emojiKey())||'{}').lock||0)
+ const wait=Math.max(0,Math.ceil((lock-now())/1000))
+ const label=$('emojiWait')
+ if(label.dataset.wait!==String(wait)){
+ label.dataset.wait=wait;label.hidden=!wait
+ label.textContent=wait?'🔒 이모티콘 '+wait+'초 후 사용 가능':''
+ for(const b of document.querySelectorAll('.reactions button'))b.disabled=!!wait
+ }
+ let secs=Math.ceil(((room.people[user.id].lastChat||0)+3000-now())/1000)
  let send=$('send')
  send.disabled=sending||secs>0
  send.textContent=secs>0?secs+'초':sending?'…':'전송'
  for(let b of $('pack').children)b.disabled=send.disabled
 }
 async function say(payload){
- if(sending||now()-(room.people[user.id].lastChat||0)<5000)return false
+ if(sending||now()-(room.people[user.id].lastChat||0)<3000)return false
  sending=true;cool()
  try{
  let ok=await edit((r,p)=>{
  let t=now()
- if(t-(p.lastChat||0)<5000)return false
+ if(t-(p.lastChat||0)<3000)return false
  p.lastChat=t
  r.chat=[...(r.chat||[]).slice(-49),{n:p.name,...payload}]
  },false)
@@ -190,8 +212,15 @@ function syncEmotes(r){
 async function flushEmotes(){
  if(flushing||!room||!queue.length)return
  flushing=true
- let batch={uid:user.id,at:now(),id:crypto.randomUUID(),items:queue.splice(0,32)}
- try{await edit(r=>{r.reactions=[...(r.reactions||[]).filter(b=>batch.at-b.at<4000).slice(-31),batch]},false)}
+ const pending=queue.splice(0,32),id=crypto.randomUUID(),uid=user.id
+ try{await edit((r,p)=>{
+ const rate=p.rate||{}
+ const items=pending.filter(a=>admitEmoji(rate,a.t)).map(a=>a.i)
+ if(!items.length)return false
+ p.rate=rate
+ const at=now()
+ r.reactions=[...(r.reactions||[]).filter(b=>at-b.at<4000).slice(-31),{uid,at,id,items}]
+ },false)}
  catch(e){fail(e)}finally{flushing=false}
 }
 setInterval(flushEmotes,160)
@@ -219,7 +248,7 @@ function render(){
  if(s!=='guess')effect(hit)
  }
  if(s==='done')content='<h2>🏆 최종 순위</h2>'+a.sort((x,y)=>(r.people[x].win||99)-(r.people[y].win||99)).map(x=>{let q=r.people[x];return `<div class="rank row"><span>${q.win?q.win+'위':r.loser?'꼴찌':'공동 '+(r.wins+1)+'위'}　${esc(q.name)}</span><span>${esc(q.word)}</span></div>`}).join('')+(host?btn('다시 플레이','again'):'방장이 다시 플레이하면 대기실로 이동해요.')
- app.innerHTML=`<div class="panel row"><strong>${r.open?'🌐':'🔒'} ${esc(r.name)}</strong>${mini(code+' ⧉','copy')}${host&&s==='wait'?mini('⚙ 설정','settings'):''}${mini('나가기','leave')}</div><div class="layout"><section class="panel">${s==='wait'?'':`<div class="row"><span>ROUND ${r.round}${r.limit?'/'+r.limit:''}</span><strong>${esc(r.topic)}</strong><time id="clock"></time></div>`}${content}</section><section class="panel chat"><div class="row"><h3>💬 수다방</h3><small>채팅 · 스티커 5초</small></div><div class="log" id="log"></div>${social()}<form id="chat">${mini("스티커","pack")}<input name="msg" required maxlength="140" placeholder="한마디 해 봐!" autocomplete="off"><button id="send">전송</button></form></section></div>`
+ app.innerHTML=`<div class="panel row"><strong>${r.open?'🌐':'🔒'} ${esc(r.name)}</strong>${mini(code+' ⧉','copy')}${host&&s==='wait'?mini('⚙ 설정','settings'):''}${mini('나가기','leave')}</div><div class="layout"><section class="panel">${s==='wait'?'':`<div class="row"><span>ROUND ${r.round}${r.limit?'/'+r.limit:''}</span><strong>${esc(r.topic)}</strong><time id="clock"></time></div>`}${content}</section><section class="panel chat"><div class="row"><h3>💬 수다방</h3><small>채팅 · 스티커 3초</small></div><div class="log" id="log"></div>${social()}<form id="chat">${mini("스티커","pack")}<input name="msg" required maxlength="140" placeholder="한마디 해 봐!" autocomplete="off"><button id="send">전송</button></form></section></div>`
  $('chat').elements.msg.value=chatDraft
  if(customDraft&&$('start')){
  $('start').elements.manual.checked=customDraft.manual
@@ -260,7 +289,7 @@ document.onclick=async e=>{
  let a=e.target.closest('button')?.dataset.act
  if(!a)return
  if(room&&a==='pack'){ $('pack').hidden=!$('pack').hidden;return }
- if(room&&a.startsWith('react-')){let i=+a.slice(6);floatEmoji(user.name,i);queue.push(i);return}
+ if(room&&a.startsWith('react-')){react(+a.slice(6));return}
  if(room&&a.startsWith('pic-'))return await say({pic:+a.slice(4)})
  if(['create','browse'].includes(a)&&!user)return login()
  if(a.startsWith('join-'))return await enter(a.slice(5))
